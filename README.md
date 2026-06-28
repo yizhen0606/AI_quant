@@ -12,8 +12,13 @@
 - 时间区间切换：3个月 / 6个月 / 1年 / 2年 / 全部
 - 鼠标滚轮缩放、拖拽平移，K线与成交量联动
 
+### 在线预览
+
+- **GitHub Pages**：https://yizhen0606.github.io/AI_quant/
+- **CloudStudio**：https://65c68f20dfb040cf944caedf178de433.app.codebuddy.work
+
 ### 技术栈
 
 - 数据：Tushare Pro API
 - 图表：ECharts 5
-- 部署：GitHub Pages
+- 部署：GitHub Pages / CloudStudio
