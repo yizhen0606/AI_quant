@@ -1,0 +1,303 @@
+# =============================================================================
+# 股票历史行情数据获取规格文件 (Stock Data Retrieval Spec)
+# =============================================================================
+# 用途: 规范化 Tushare Pro 数据获取流程，确保每次取数一致、可复现。
+# 用法: 修改 stocks 列表和 data 参数后，按 phases 顺序执行。
+# 版本: 2.0 | 日期: 2026-07-04
+# 变更: v2.0 — 新增港股(A+H两地上市) + 前复权价格计算
+# =============================================================================
+
+# ── 项目信息 ───────────────────────────────────────────────────────────────
+project:
+  name: "五股历史行情对比"
+  description: "中芯国际/比亚迪(各含A+H) vs 长江电力 — 2022~2026 日线 + 前复权"
+  output_dir: "./data/stocks/"
+  html_output: "./panels/multi_stocks_dashboard.html"
+
+# ── 股票清单 ───────────────────────────────────────────────────────────────
+# ts_code: A股 = {symbol}.SH/.SZ,  港股 = {symbol}.HK
+# 同一公司的 A+H 用 group 字段绑定，group 相同的股票在面板中可联动对比
+stocks:
+
+  # ── 中芯国际 (A+H) ──
+  - ts_code: "688981.SH"
+    name: "中芯国际-A"
+    short_name: "中芯A"
+    exchange: "SSE"
+    market: "科创板"
+    industry: "半导体"
+    currency: "CNY"
+    group: "smic"                  # A+H 配对标识
+    listed_date: "2020-07-16"
+
+  - ts_code: "00981.HK"
+    name: "中芯国际-H"
+    short_name: "中芯H"
+    exchange: "HKEX"
+    market: "港股主板"
+    industry: "半导体"
+    currency: "HKD"
+    group: "smic"
+    listed_date: "2004-03-18"
+
+  # ── 比亚迪 (A+H) ──
+  - ts_code: "002594.SZ"
+    name: "比亚迪-A"
+    short_name: "比亚迪A"
+    exchange: "SZSE"
+    market: "中小板"
+    industry: "汽车整车"
+    currency: "CNY"
+    group: "byd"
+    listed_date: "2011-06-30"
+
+  - ts_code: "01211.HK"
+    name: "比亚迪-H"
+    short_name: "比亚迪H"
+    exchange: "HKEX"
+    market: "港股主板"
+    industry: "汽车整车"
+    currency: "HKD"
+    group: "byd"
+    listed_date: "2002-07-31"
+
+  # ── 长江电力 (纯A股) ──
+  - ts_code: "600900.SH"
+    name: "长江电力"
+    short_name: "长电"
+    exchange: "SSE"
+    market: "主板"
+    industry: "水力发电"
+    currency: "CNY"
+    group: "cjdl"                  # 无 H 股
+    listed_date: "2003-11-18"
+
+# ── 数据获取参数 ───────────────────────────────────────────────────────────
+data:
+  date_range:
+    start_date: "20220101"
+    end_date: "20260630"
+    # A股和港股交易日历不同，后续合并时以交集为准
+
+  # A股日线（未复权原始价格）
+  a_share:
+    source: "mcp__tushareMcp__daily"
+    fields:
+      - ts_code      # 股票代码
+      - trade_date   # 交易日期
+      - open         # 开盘价 (未复权)
+      - high         # 最高价 (未复权)
+      - low          # 最低价 (未复权)
+      - close        # 收盘价 (未复权)
+      - pre_close    # 前收盘价
+      - change       # 涨跌额
+      - pct_chg      # 涨跌幅 %
+      - vol          # 成交量 (手)
+      - amount       # 成交额 (千元)
+
+  # 复权因子（A股用）
+  a_share_adj:
+    source: "mcp__tushareMcp__adj_factor"
+    description: >
+      获取每只 A股的复权因子序列。
+      前复权公式: adj_close = raw_close × adj_factor / latest_adj_factor
+      同理应用于 open / high / low
+    fields:
+      - ts_code
+      - trade_date
+      - adj_factor
+
+  # 港股日线
+  hk_share:
+    source: "mcp__tushareMcp__hk_daily"
+    fields:
+      - ts_code
+      - trade_date
+      - open
+      - high
+      - low
+      - close
+      - pre_close
+      - change
+      - pct_chg
+      - vol          # 港股成交量单位: 股 (与A股的"手"不同)
+      - amount       # 港股成交额单位: 港元
+
+  # 港股复权因子
+  hk_share_adj:
+    source: "mcp__tushareMcp__hk_adjfactor"
+    description: >
+      获取每只港股的累计复权因子序列。
+      前复权公式: adj_close = raw_close × cum_adjfactor / latest_cum_adjfactor
+      注意字段名为 cum_adjfactor（A股是 adj_factor，名字不同但逻辑一致）。
+    fields:
+      - ts_code
+      - trade_date
+      - cum_adjfactor
+
+# ── 复权计算规则 ───────────────────────────────────────────────────────────
+adj_calculation:
+  method: "前复权"                   # 前复权 | 后复权 | 不复权
+  formula: >
+    A股: adj_price[t] = raw_price[t] × (adj_factor[t] / adj_factor[latest])
+    港股: adj_price[t] = raw_price[t] × (cum_adjfactor[t] / cum_adjfactor[latest])
+    其中 latest 为该股票最新交易日对应的因子值。
+  apply_to: [open, high, low, close] # 所有价格字段均需复权
+  note: >
+    change / pct_chg 是当日相对昨日的涨跌，本身不受复权影响，保持原值。
+    vol / amount 不参与复权。
+    A股和港股虽然字段名不同 (adj_factor vs cum_adjfactor)，计算逻辑完全一致。
+
+# ── 输出格式 ───────────────────────────────────────────────────────────────
+output:
+  csv:
+    enabled: true
+    naming: "{short_name}_{ts_code_simple}_daily.csv"
+    # 示例: 中芯A_688981_daily.csv / 中芯H_00981_daily.csv
+    columns: >
+      ts_code, trade_date, open, high, low, close,    ← 原始价
+      adj_open, adj_high, adj_low, adj_close,          ← 前复权价（仅A股）
+      pre_close, change, pct_chg, vol, amount
+
+  json:
+    enabled: true
+    naming: "all_stocks_chart_data.json"
+    structure: >
+      {
+        "688981.SH": { dates[], adj_close[], raw_close[], vol[], pct_chg[] },
+        "00981.HK":  { dates[], close[], vol[], pct_chg[] },
+        ...
+      }
+
+# ── 数据质量检查 ───────────────────────────────────────────────────────────
+quality_checks:
+  min_rows_per_stock: 200
+  require_fields: [close, trade_date]
+  missing_policy: "drop"
+  date_continuity: "warn"
+  # 港股成交量单位换算: hk_vol_hands = hk_vol / 100  (港股按"股"计，A股按"手"计)
+  unit_conversion:
+    hk_vol_to_hands: true
+  outlier_check:
+    pct_chg_abs_max: 20           # A股 ±10% (科创板±20%)，港股无涨跌停但极少单日 >20%
+
+# ── 可视化规格 ─────────────────────────────────────────────────────────────
+visualization:
+  theme: "dark"
+  library: "echarts@5.4.3"
+
+  charts:
+    # 图1: A股三兄弟归一化累计收益率（用前复权价计算）
+    - id: "a_share_cumulative_return"
+      type: "line"
+      title: "A股累计收益率对比 (前复权)"
+      stocks: ["688981.SH", "002594.SZ", "600900.SH"]
+      price_field: "adj_close"
+      description: "以首日为基准 100，对比三只 A股走势"
+
+    # 图2: A-H 溢价追踪（中芯国际 + 比亚迪各一张）
+    - id: "ah_premium"
+      type: "dual_axis_line"
+      title: "A-H 溢价率追踪"
+      data:
+        - pair: ["688981.SH", "00981.HK"]
+          label: "中芯国际"
+        - pair: ["002594.SZ", "01211.HK"]
+          label: "比亚迪"
+      formula: "A-H溢价率 = (A股收盘 / (H股收盘 × HKD/CNY汇率) - 1) × 100%"
+      note: "需要 HKD/CNY 汇率数据，Tushare fx_daily 可获取"
+
+    # 图3: Tab 切换各自 K 线 + 成交量（5只股票各自一张）
+    - id: "kline_tabs"
+      type: "candlestick"
+      title: "K线 + 成交量"
+      description: "Tab 切换，全部使用前复权价。叠加 MA5/20/60"
+
+    # 图4: 相关性热力图
+    - id: "correlation_heatmap"
+      type: "heatmap"
+      title: "日收益率相关性矩阵 (前复权)"
+      stocks: "全部5只"
+      description: "基于前复权日收益率的 Pearson 相关系数"
+
+# ── 执行阶段 ───────────────────────────────────────────────────────────────
+phases:
+  - id: 1
+    name: "验证股票代码"
+    actions:
+      - tool: "mcp__tushareMcp__stock_basic"
+        params: { ts_code: "688981.SH,002594.SZ,600900.SH" }
+        verify: "确认 A股 name、market、list_date 与 spec 一致"
+      - tool: "mcp__tushareMcp__hk_basic"
+        params: { ts_code: "00981.HK,01211.HK" }
+        verify: "确认港股 name、list_status 无误"
+
+  - id: 2
+    name: "拉取 A股日线数据"
+    action: "mcp__tushareMcp__daily"
+    params:
+      ts_code: "688981.SH,002594.SZ,600900.SH"
+      start_date: "20220101"
+      end_date: "20260630"
+
+  - id: 3
+    name: "拉取 A股复权因子"
+    action: "mcp__tushareMcp__adj_factor"
+    params:
+      ts_code: "{逐只股票调用}"
+      start_date: "20220101"
+      end_date: "20260630"
+    note: "adj_factor 接口不支持多代码批量，需分别调用三次"
+
+  - id: 4
+    name: "拉取港股日线数据"
+    action: "mcp__tushareMcp__hk_daily"
+    params:
+      ts_code: "00981.HK,01211.HK"
+      start_date: "20220101"
+      end_date: "20260630"
+
+  - id: 4b
+    name: "拉取港股复权因子"
+    action: "mcp__tushareMcp__hk_adjfactor"
+    params:
+      ts_code: "{逐只股票调用：00981.HK, 01211.HK}"
+      start_date: "20220101"
+      end_date: "20260630"
+    note: "港股 adjfactor 接口同样不支持多代码批量，需分别调用两次"
+
+  - id: 5
+    name: "数据合并：原始价 + 复权因子 → 前复权价"
+    action: "python_script"
+    steps:
+      - "合并每只 A股的 daily 与 adj_factor 数据"
+      - "合并每只港股的 hk_daily 与 hk_adjfactor 数据"
+      - "A股: adj_price = raw_price × adj_factor / latest_adj_factor"
+      - "港股: adj_price = raw_price × cum_adjfactor / latest_cum_adjfactor"
+      - "港股额外做成交量单位换算 (股→万手)"
+      - "执行 quality_checks"
+      - "输出 CSV (UTF-8-BOM) 和 JSON"
+
+  - id: 6
+    name: "获取汇率数据 (A-H溢价计算用)"
+    action: "mcp__tushareMcp__fx_daily"
+    params:
+      ts_code: "USDCNH"
+      start_date: "20220101"
+      end_date: "20260630"
+    note: "HKD/CNY ≈ USDCNH / 7.85 (香港联系汇率制)"
+
+  - id: 7
+    name: "生成可视化面板"
+    action: "python_script → HTML"
+    steps:
+      - "A股三兄弟累计收益率曲线 (前复权)"
+      - "A-H 溢价率追踪 (双轴曲线)"
+      - "Tab K线 + 成交量 (5只)"
+      - "相关性热力图 (5×5)"
+      - "暗色 GitHub 风格主题"
+
+  - id: 8
+    name: "推送与部署"
+    action: "git_push + cloudstudio_deploy"
+    target: "github.com/yizhen0606/AI_quant"
